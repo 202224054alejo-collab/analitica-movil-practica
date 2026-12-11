@@ -19,6 +19,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Repositorio JitPack para MPAndroidChart
+        maven { url = uri("https://jitpack.io") }
     }
 }
 

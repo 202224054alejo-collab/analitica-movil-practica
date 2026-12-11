@@ -1,5 +1,6 @@
 package com.example.analiticamovilapp
 
+import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.View
@@ -16,6 +17,12 @@ import com.example.analiticamovilapp.database.AppDatabase
 import com.example.analiticamovilapp.database.MedicionDao
 import com.example.analiticamovilapp.database.MedicionEntity
 import com.example.analiticamovilapp.network.RetrofitClient
+import com.github.mikephil.charting.charts.LineChart
+import com.github.mikephil.charting.components.XAxis
+import com.github.mikephil.charting.data.Entry
+import com.github.mikephil.charting.data.LineData
+import com.github.mikephil.charting.data.LineDataSet
+import com.github.mikephil.charting.formatter.IndexAxisValueFormatter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -46,12 +53,13 @@ class MainActivity : AppCompatActivity() {
         val progressBar = findViewById<ProgressBar>(R.id.progressBar)
         val tvResultadosApi = findViewById<TextView>(R.id.tvResultadosApi)
 
-        // Nuevas referencias de la Práctica 4.3
+        // Referencias de la Práctica 4.3 y 4.4
         val btnLimpiarHistorial = findViewById<Button>(R.id.btnLimpiarHistorial)
+        val lineChartTelemetria = findViewById<LineChart>(R.id.lineChartTelemetria)
         val tvHistorialLocal = findViewById<TextView>(R.id.tvHistorialLocal)
 
-        // Cargar historial previo al abrir la app
-        actualizarVistaHistorial(medicionDao, tvHistorialLocal)
+        // 1. Cargar historial previo y gráfica al abrir la app
+        actualizarVistaHistorial(medicionDao, tvHistorialLocal, lineChartTelemetria)
 
         btnSincronizar.setOnClickListener {
             progressBar.visibility = View.VISIBLE
@@ -91,8 +99,8 @@ class MainActivity : AppCompatActivity() {
                             Última medición API: ${datos.horaMedicion}
                         """.trimIndent()
 
-                        // Refrescar el historial en pantalla
-                        actualizarVistaHistorial(medicionDao, tvHistorialLocal)
+                        // 2. Refrescar historial y gráfica tras insertar en Room
+                        actualizarVistaHistorial(medicionDao, tvHistorialLocal, lineChartTelemetria)
                     } else {
                         tvEstadoModelo.text = "Error del servidor: Código ${respuesta.code()}"
                     }
@@ -122,7 +130,8 @@ class MainActivity : AppCompatActivity() {
         btnLimpiarHistorial.setOnClickListener {
             lifecycleScope.launch {
                 medicionDao.limpiarHistorial()
-                actualizarVistaHistorial(medicionDao, tvHistorialLocal)
+                // 3. Refrescar historial y gráfica tras limpiar Room
+                actualizarVistaHistorial(medicionDao, tvHistorialLocal, lineChartTelemetria)
                 tvEstadoModelo.text = "Estado: Base de datos local vaciada"
             }
         }
@@ -130,7 +139,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun actualizarVistaHistorial(
         dao: MedicionDao,
-        tvHistorial: TextView
+        tvHistorial: TextView,
+        lineChart: LineChart
     ) {
         lifecycleScope.launch {
             val listaLocal = dao.obtenerHistorial()
@@ -142,7 +152,69 @@ class MainActivity : AppCompatActivity() {
                 }
                 tvHistorial.text = textoFormateado
             }
+            // Actualizar la visualización gráfica con los mismos datos de SQLite
+            renderizarGrafica(listaLocal, lineChart)
         }
+    }
+
+    private fun renderizarGrafica(listaLocal: List<MedicionEntity>, lineChart: LineChart) {
+        if (listaLocal.isEmpty()) {
+            lineChart.clear()
+            lineChart.setNoDataText("Sin datos en SQLite para graficar.")
+            lineChart.invalidate()
+            return
+        }
+
+        // Invertir la lista (que viene en orden DESC) para graficar cronológicamente de izquierda a derecha
+        val datosCronologicos = listaLocal.reversed()
+        val entradasTemperatura = ArrayList<Entry>()
+        val entradasViento = ArrayList<Entry>()
+        val etiquetasEjeX = ArrayList<String>()
+
+        datosCronologicos.forEachIndexed { indice, medicion ->
+            entradasTemperatura.add(Entry(indice.toFloat(), medicion.temperatura.toFloat()))
+            entradasViento.add(Entry(indice.toFloat(), medicion.velocidadViento.toFloat()))
+            // Extraer únicamente la hora (HH:mm:ss) para evitar saturar el eje X
+            val horaCorta = medicion.fechaGuardadoLocal.substringAfter(" ")
+            etiquetasEjeX.add(horaCorta)
+        }
+
+        // Serie 1: Temperatura (°C)
+        val serieTemperatura = LineDataSet(entradasTemperatura, "Temperatura (°C)").apply {
+            color = Color.parseColor("#EF4444")
+            setCircleColor(Color.parseColor("#B91C1C"))
+            lineWidth = 2.5f
+            circleRadius = 4f
+            valueTextSize = 10f
+            mode = LineDataSet.Mode.CUBIC_BEZIER
+        }
+
+        // Serie 2: Velocidad del viento (km/h)
+        val serieViento = LineDataSet(entradasViento, "Viento (km/h)").apply {
+            color = Color.parseColor("#3B82F6")
+            setCircleColor(Color.parseColor("#1D4ED8"))
+            lineWidth = 2.5f
+            circleRadius = 4f
+            valueTextSize = 10f
+        }
+
+        // Asignar ambas series al gráfico
+        lineChart.data = LineData(serieTemperatura, serieViento)
+
+        // Configuración estética y gestos táctiles
+        lineChart.xAxis.apply {
+            valueFormatter = IndexAxisValueFormatter(etiquetasEjeX)
+            position = XAxis.XAxisPosition.BOTTOM
+            granularity = 1f
+            setDrawGridLines(false)
+        }
+        lineChart.axisRight.isEnabled = false
+        lineChart.description.text = "Historial de Telemetría"
+        lineChart.setTouchEnabled(true)
+        lineChart.isDragEnabled = true
+        lineChart.setScaleEnabled(true)
+        lineChart.animateX(500)
+        lineChart.invalidate() // Forzar redibujado en pantalla
     }
 
     override fun onStart() {
